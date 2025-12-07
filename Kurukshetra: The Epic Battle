@@ -1,0 +1,447 @@
+// Mahabharat Battlefield App (Expo)
+// File: App.js
+// Description: Single-file Expo React Native app showcasing Kurukshetra battlefield and characters
+// + Two game modes: Solo (vs Computer AI) and Local Multiplayer (hotseat)
+
+import React, { useState, useEffect } from 'react';
+import { StatusBar } from 'expo-status-bar';
+import {
+  View,
+  Text,
+  SafeAreaView,
+  FlatList,
+  Image,
+  TouchableOpacity,
+  Modal,
+  StyleSheet,
+  ScrollView,
+  Dimensions,
+  Alert,
+  Button,
+  Picker,
+} from 'react-native';
+
+const { width } = Dimensions.get('window');
+
+// NOTE: Replace these require paths with your actual asset images in /assets
+const CHARACTERS = [
+  {
+    id: 'arjun',
+    name: 'Arjun',
+    role: 'Pandava - Archer',
+    image: require('./assets/arjun.jpg'),
+    bio: 'Master archer and hero of the Mahabharata. Famed for his skill, focus, and relationship with Krishna.',
+    astras: [
+      'Agneyastra',
+      'Varunastra',
+      'Vayavyastra',
+      'Vajra',
+      'Nagastra',
+      'Garudastra',
+      'Sammohana',
+      'Brahmastra',
+      'Brahmashirsha',
+      'Pashupatastra',
+      'Narayanastra',
+    ],
+    sastras: ['Gandiva', 'Chariot', 'Divine Armor'],
+    hp: 100,
+    attack: 18,
+    defense: 12,
+    position: { x: 0.5, y: 0.35 },
+  },
+  {
+    id: 'karna',
+    name: 'Karna',
+    role: 'Kaurava – Supreme Archer',
+    image: require('./assets/karna.jpg'),
+    bio: 'Karna, son of Surya, trained by Parashurama. Known for his unmatched courage, loyalty, and mastery over astras and sastras.',
+    astras: [
+      'Agneyastra',
+      'Varunastra',
+      'Vayavyastra',
+      'Vajra',
+      'Nagastra',
+      'Garudastra',
+      'Sammohana',
+      'Brahmastra',
+      'Brahmashirsha',
+      'Pashupatastra',
+      'Narayanastra',
+    ],
+    sastras: ['Vijaya Bow', 'Divine Armor (Kavacha)', 'Kundala'],
+    hp: 110,
+    attack: 20,
+    defense: 10,
+    position: { x: 0.7, y: 0.45 },
+  },
+  // Add more characters as needed...
+];
+
+function findCharacter(id) {
+  return CHARACTERS.find((c) => c.id === id);
+}
+
+export default function App() {
+  const [selected, setSelected] = useState(null);
+  const [modalVisible, setModalVisible] = useState(false);
+  const [screen, setScreen] = useState('explore'); // 'explore' | 'game'
+
+  // Game states
+  const [mode, setMode] = useState('solo'); // 'solo' or 'multiplayer'
+  const [player1, setPlayer1] = useState('arjun');
+  const [player2, setPlayer2] = useState('karna');
+  const [gameVisible, setGameVisible] = useState(false);
+  const [battleState, setBattleState] = useState(null);
+  const [turn, setTurn] = useState('p1'); // 'p1' or 'p2'
+
+  function openCharacter(char) {
+    setSelected(char);
+    setModalVisible(true);
+  }
+  function closeModal() {
+    setModalVisible(false);
+    setSelected(null);
+  }
+
+  function startGame() {
+    // initialize battle state
+    const p1 = { ...findCharacter(player1) };
+    const p2 = { ...findCharacter(player2) };
+    setBattleState({ p1: { ...p1 }, p2: { ...p2 }, log: [] });
+    setTurn('p1');
+    setGameVisible(true);
+    setScreen('game');
+  }
+
+  function aiChooseAction(state, aiPlayerKey) {
+    // Simple AI: prefer powerful astra if HP >30, else normal attack
+    const ai = state[aiPlayerKey];
+    if (!ai.astras || ai.astras.length === 0) return { type: 'attack' };
+    if (ai.hp > 30) {
+      // 40% chance to use an astra
+      if (Math.random() < 0.4) {
+        const idx = Math.floor(Math.random() * ai.astras.length);
+        return { type: 'astra', name: ai.astras[idx] };
+      }
+    }
+    return { type: 'attack' };
+  }
+
+  function resolveAction(action, attacker, defender) {
+    // Base damage calculation
+    let base = attacker.attack + Math.floor(Math.random() * 6); // small variance
+    let def = defender.defense;
+    let dmg = Math.max(2, base - Math.floor(def / 2));
+    let logEntry = '';
+
+    if (action.type === 'attack') {
+      logEntry = `${attacker.name} strikes and deals ${dmg} damage.`;
+    } else if (action.type === 'astra') {
+      // Astras are powerful: multiply damage and sometimes special effects
+      const as = action.name.toLowerCase();
+      let multiplier = 1.6;
+      if (as.includes('brahma') || as.includes('narayan') || as.includes('pashu')) multiplier = 2.2;
+      if (as.includes('sammohana')) {
+        // chance to skip enemy turn
+        if (Math.random() < 0.3) {
+          logEntry = `${attacker.name} uses ${action.name} — enemy is stunned!`;
+          return { dmg: 0, logEntry, stunned: true };
+        }
+        multiplier = 1.2;
+      }
+      dmg = Math.max(5, Math.floor(dmg * multiplier + Math.random() * 10));
+      logEntry = `${attacker.name} uses ${action.name} and deals ${dmg} damage.`;
+    }
+
+    return { dmg, logEntry, stunned: false };
+  }
+
+  function performTurn(choice) {
+    if (!battleState) return;
+    const stateCopy = { p1: { ...battleState.p1 }, p2: { ...battleState.p2 }, log: [...battleState.log] };
+    const attackerKey = turn === 'p1' ? 'p1' : 'p2';
+    const defenderKey = turn === 'p1' ? 'p2' : 'p1';
+    const attacker = stateCopy[attackerKey];
+    const defender = stateCopy[defenderKey];
+
+    const result = resolveAction(choice, attacker, defender);
+    if (result.dmg) {
+      defender.hp = Math.max(0, defender.hp - result.dmg);
+    }
+    stateCopy.log.push(result.logEntry || 'Action performed.');
+
+    // Apply stun if present
+    if (result.stunned) {
+      // skip next defender turn by toggling turn twice
+      setBattleState(stateCopy);
+      // next turn remains attacker because defender stunned — we'll switch after applying
+      setTurn(attackerKey === 'p1' ? 'p2' : 'p1');
+    } else {
+      setBattleState(stateCopy);
+      setTurn(defenderKey === 'p1' ? 'p1' : 'p2');
+    }
+
+    // Check for victory
+    setTimeout(() => {
+      const s = stateCopy;
+      if (s.p1.hp <= 0 || s.p2.hp <= 0) {
+        const winner = s.p1.hp <= 0 ? s.p2.name : s.p1.name;
+        Alert.alert('Battle Over', `${winner} wins!`);
+        setGameVisible(false);
+        setScreen('explore');
+      }
+    }, 200);
+  }
+
+  // Game loop effect: if mode is solo and it's AI's turn, make AI move
+  useEffect(() => {
+    if (!gameVisible || !battleState) return;
+    if (mode === 'solo') {
+      // p2 is AI
+      const currentKey = turn === 'p1' ? 'p1' : 'p2';
+      if (turn === 'p2') {
+        const action = aiChooseAction({ p1: battleState.p1, p2: battleState.p2 }, 'p2');
+        setTimeout(() => {
+          performTurn(action);
+        }, 700);
+      }
+    }
+  }, [turn, gameVisible, battleState]);
+
+  function playerChooseAstra(name) {
+    // player chooses an astra; convert to action and perform
+    performTurn({ type: 'astra', name });
+  }
+
+  function playerAttack() {
+    performTurn({ type: 'attack' });
+  }
+
+  // Simple UI helpers
+  function renderBattleControls() {
+    if (!battleState) return null;
+    const isP1Turn = turn === 'p1';
+    const activePlayer = isP1Turn ? battleState.p1 : battleState.p2;
+    const inactivePlayer = isP1Turn ? battleState.p2 : battleState.p1;
+
+    const isHumanTurn = mode === 'multiplayer' || (mode === 'solo' && isP1Turn);
+
+    return (
+      <View style={{ padding: 12 }}>
+        <Text style={{ fontWeight: '700' }}>{activePlayer.name}'s turn</Text>
+        <Text>HP: {activePlayer.hp}  —  Opponent HP: {inactivePlayer.hp}</Text>
+
+        {isHumanTurn ? (
+          <View>
+            <View style={{ height: 8 }} />
+            <Button title="Basic Attack" onPress={playerAttack} />
+            <Text style={{ marginTop: 8, fontWeight: '700' }}>Use Astra</Text>
+            <ScrollView horizontal>
+              {activePlayer.astras.map((a) => (
+                <TouchableOpacity key={a} style={styles.astraButton} onPress={() => playerChooseAstra(a)}>
+                  <Text>{a}</Text>
+                </TouchableOpacity>
+              ))}
+            </ScrollView>
+          </View>
+        ) : (
+          <Text style={{ marginTop: 8 }}>AI is deciding...</Text>
+        )}
+
+        <View style={{ height: 12 }} />
+        <Text style={{ fontWeight: '700' }}>Battle Log</Text>
+        <ScrollView style={{ maxHeight: 140, marginTop: 8 }}>
+          {battleState.log.slice().reverse().map((l, i) => (
+            <Text key={i} style={{ fontSize: 13, lineHeight: 18 }}>
+              • {l}
+            </Text>
+          ))}
+        </ScrollView>
+      </View>
+    );
+  }
+
+  return (
+    <SafeAreaView style={styles.container}>
+      <StatusBar style="dark" />
+
+      <View style={styles.header}>
+        <Text style={styles.title}>Kurukshetra — Battlefield</Text>
+        <View style={{ flexDirection: 'row', marginTop: 8 }}>
+          <TouchableOpacity style={[styles.tab, screen === 'explore' && styles.tabActive]} onPress={() => setScreen('explore')}>
+            <Text>Explore</Text>
+          </TouchableOpacity>
+          <TouchableOpacity style={[styles.tab, screen === 'game' && styles.tabActive]} onPress={() => setScreen('game')}>
+            <Text>Game</Text>
+          </TouchableOpacity>
+        </View>
+      </View>
+
+      {screen === 'explore' && (
+        <ScrollView contentContainerStyle={styles.content}>
+          <View style={styles.battleContainer}>
+            <Image source={require('./assets/battlefield.jpg')} style={styles.battleImage} resizeMode="cover" />
+            {CHARACTERS.map((c) => (
+              <TouchableOpacity
+                key={c.id}
+                onPress={() => openCharacter(c)}
+                style={[
+                  styles.pin,
+                  {
+                    left: `${c.position.x * 100}%`,
+                    top: `${c.position.y * 100}%`,
+                  },
+                ]}
+              >
+                <Image source={c.image} style={styles.pinImage} />
+                <View style={styles.pinLabel}>
+                  <Text style={styles.pinText}>{c.name}</Text>
+                </View>
+              </TouchableOpacity>
+            ))}
+          </View>
+
+          <View style={styles.listContainer}>
+            <Text style={styles.sectionTitle}>Characters</Text>
+            <FlatList
+              data={CHARACTERS}
+              keyExtractor={(item) => item.id}
+              horizontal
+              showsHorizontalScrollIndicator={false}
+              renderItem={({ item }) => (
+                <TouchableOpacity style={styles.card} onPress={() => openCharacter(item)}>
+                  <Image source={item.image} style={styles.cardImage} />
+                  <Text style={styles.cardName}>{item.name}</Text>
+                  <Text style={styles.cardRole}>{item.role}</Text>
+                </TouchableOpacity>
+              )}
+            />
+          </View>
+        </ScrollView>
+      )}
+
+      {screen === 'game' && (
+        <ScrollView contentContainerStyle={styles.content}>
+          <View style={{ padding: 12, backgroundColor: '#fff', borderRadius: 10 }}>
+            <Text style={{ fontWeight: '700' }}>Game Mode</Text>
+            <View style={{ height: 8 }} />
+            <View style={{ flexDirection: 'row', justifyContent: 'space-between', alignItems: 'center' }}>
+              <TouchableOpacity style={[styles.modeButton, mode === 'solo' && styles.modeActive]} onPress={() => setMode('solo')}>
+                <Text>Solo (vs Computer)</Text>
+              </TouchableOpacity>
+              <TouchableOpacity style={[styles.modeButton, mode === 'multiplayer' && styles.modeActive]} onPress={() => setMode('multiplayer')}>
+                <Text>Local Multiplayer (Hotseat)</Text>
+              </TouchableOpacity>
+            </View>
+
+            <View style={{ height: 12 }} />
+            <Text style={{ fontWeight: '700' }}>Select Fighters</Text>
+
+            <Text>Player 1</Text>
+            <Picker selectedValue={player1} onValueChange={(v) => setPlayer1(v)}>
+              {CHARACTERS.map((c) => (
+                <Picker.Item label={c.name} value={c.id} key={c.id + '_p1'} />
+              ))}
+            </Picker>
+
+            <Text>Player 2</Text>
+            <Picker selectedValue={player2} onValueChange={(v) => setPlayer2(v)}>
+              {CHARACTERS.map((c) => (
+                <Picker.Item label={c.name} value={c.id} key={c.id + '_p2'} />
+              ))}
+            </Picker>
+
+            <View style={{ height: 8 }} />
+            <Button title="Start Battle" onPress={startGame} />
+          </View>
+
+          {gameVisible && battleState && (
+            <View style={{ marginTop: 12, backgroundColor: '#fff', borderRadius: 10, padding: 8 }}>
+              <View style={{ flexDirection: 'row', justifyContent: 'space-between' }}>
+                <View style={{ alignItems: 'center' }}>
+                  <Image source={battleState.p1.image} style={{ width: 80, height: 80, borderRadius: 8 }} />
+                  <Text style={{ fontWeight: '700' }}>{battleState.p1.name}</Text>
+                  <Text>HP: {battleState.p1.hp}</Text>
+                </View>
+
+                <View style={{ alignItems: 'center' }}>
+                  <Image source={battleState.p2.image} style={{ width: 80, height: 80, borderRadius: 8 }} />
+                  <Text style={{ fontWeight: '700' }}>{battleState.p2.name}</Text>
+                  <Text>HP: {battleState.p2.hp}</Text>
+                </View>
+              </View>
+
+              {renderBattleControls()}
+            </View>
+          )}
+        </ScrollView>
+      )}
+
+      <Modal visible={modalVisible} animationType="slide" onRequestClose={closeModal}>
+        <SafeAreaView style={styles.modalContainer}>
+          <TouchableOpacity onPress={closeModal} style={styles.closeButton}>
+            <Text style={styles.closeText}>Close</Text>
+          </TouchableOpacity>
+
+          {selected && (
+            <ScrollView contentContainerStyle={{ padding: 20 }}>
+              <Image source={selected.image} style={styles.modalImage} />
+              <Text style={styles.modalName}>{selected.name}</Text>
+              <Text style={styles.modalRole}>{selected.role}</Text>
+              <Text style={styles.modalBio}>{selected.bio}</Text>
+
+              <View style={{ height: 12 }} />
+              <Text style={styles.sectionTitle}>Astras</Text>
+              {selected.astras && selected.astras.map((a) => (
+                <Text key={a}>• {a}</Text>
+              ))}
+
+              <View style={{ height: 8 }} />
+              <Text style={styles.sectionTitle}>Sastras</Text>
+              {selected.sastras && selected.sastras.map((s) => (
+                <Text key={s}>• {s}</Text>
+              ))}
+            </ScrollView>
+          )}
+        </SafeAreaView>
+      </Modal>
+    </SafeAreaView>
+  );
+}
+
+const styles = StyleSheet.create({
+  container: { flex: 1, backgroundColor: '#f7f5ef' },
+  header: { padding: 18, backgroundColor: '#fff', borderBottomWidth: 1, borderBottomColor: '#eee' },
+  title: { fontSize: 22, fontWeight: '700' },
+  tab: { padding: 8, marginRight: 8, borderRadius: 8 },
+  tabActive: { backgroundColor: '#e6f0ff' },
+  content: { padding: 12 },
+  battleContainer: { width: '100%', height: width * 0.65, borderRadius: 12, overflow: 'hidden', marginBottom: 12 },
+  battleImage: { width: '100%', height: '100%' },
+  pin: {
+    position: 'absolute',
+    alignItems: 'center',
+    transform: [{ translateX: -28 }, { translateY: -28 }],
+  },
+  pinImage: { width: 56, height: 56, borderRadius: 28, borderWidth: 2, borderColor: '#fff' },
+  pinLabel: { backgroundColor: 'rgba(0,0,0,0.6)', paddingHorizontal: 6, paddingVertical: 2, borderRadius: 6, marginTop: 6 },
+  pinText: { color: '#fff', fontSize: 12 },
+  listContainer: { marginTop: 8 },
+  sectionTitle: { fontSize: 18, fontWeight: '700', marginBottom: 8 },
+  card: { width: 150, backgroundColor: '#fff', marginRight: 12, borderRadius: 10, padding: 8, elevation: 2 },
+  cardImage: { width: '100%', height: 90, borderRadius: 8 },
+  cardName: { marginTop: 8, fontWeight: '700' },
+  cardRole: { color: '#666', fontSize: 12 },
+  modalContainer: { flex: 1, backgroundColor: '#fff' },
+  closeButton: { padding: 12, alignSelf: 'flex-end' },
+  closeText: { color: '#007aff', fontWeight: '600' },
+  modalImage: { width: '100%', height: 260, borderRadius: 8 },
+  modalName: { fontSize: 22, fontWeight: '800', marginTop: 12 },
+  modalRole: { color: '#444', marginTop: 6 },
+  modalBio: { marginTop: 10, lineHeight: 20, color: '#333' },
+  positionBox: { backgroundColor: '#f2f2f2', padding: 12, borderRadius: 8, marginTop: 8 },
+  modeButton: { padding: 8, borderRadius: 8, borderWidth: 1, borderColor: '#ddd' },
+  modeActive: { backgroundColor: '#eef7ff' },
+  astraButton: { padding: 8, borderRadius: 8, borderWidth: 1, borderColor: '#ddd', marginRight: 8 },
+});
